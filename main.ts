@@ -8,25 +8,28 @@
 // Two entry arms, both small-first and both with hard exits:
 //
 //   MOMENTUM (120-slot breakout): a curve that is past its first minute of life,
-//   holds 1-80 SOL of real reserve, rose 15-80% over the last 120 slots on real
-//   buy flow (net >= 1 SOL, >= 4 buys from >= 5 distinct wallets), sits within
+//   holds 1-80 SOL of real reserve, rose 45-80% over the last 120 slots on real
+//   buy flow (net >= 4 SOL, >= 4 buys from >= 6 distinct wallets), sits within
 //   2% of its window high, and whose inflow is accelerating (newer half at least
-//   1.5x the older half). One buy of 0.05 SOL per coin, no pyramiding: in this
-//   market adds into strength only compound the losses. The creator must not
-//   have sold. Exits are fast: stop -10%, take-profit +25%, trailing -15% from
-//   the peak once +10% up, max hold 400 slots (~3 minutes).
+//   1.5x the older half). The tape must end on a buy with no net selling in the
+//   last 10 slots. One buy of 0.05 SOL per coin, no pyramiding: in this market
+//   adds into strength only compound the losses. The creator must not have sold.
+//   Exits are fast: stop -7%, take-profit +15%, trailing -15% from the peak
+//   once +10% up, max hold 200 slots (~80 seconds).
 //
 //   DIP (mean reversion, strict): a curve 30-45% below its 250-slot high, holding
 //   ≥ 3 SOL, whose last 6 trades are at least half buys with the most recent
-//   trade a buy. Tranches of 0.05 SOL up to 0.15 SOL.
+//   trade a buy. Tranches of 0.05 SOL up to 0.15 SOL. DISABLED (DIP_ENABLED =
+//   false): backtests showed the dip arm losing money on this window, so only
+//   the momentum arm and the probes trade.
 //
-// Exits (whole position, first trigger wins): stop-loss -18% vs cost (momentum)
-// / -12% (dip), trailing stop -25% from the peak once +8% up, take-profit +60%
-// (momentum) / +18% (dip), max hold 1500 / 500 slots, fade-out when net flow
+// Exits (whole position, first trigger wins): stop-loss -7% vs cost (momentum)
+// / -10% (dip), trailing stop -15% from the peak once +10% up, take-profit +15%
+// (momentum) / +20% (dip), max hold 200 / 300 slots, fade-out when net flow
 // over 15 slots drops below -1 SOL, any single sell >= 2 SOL, or a creator sell.
 //
 // Guardrails: at most 5 open positions (the harness cap), at most 5 SOL of cost
-// across all positions, never more than 0.60 SOL in one coin, 2 entries max per
+// across all positions, never more than 0.60 SOL in one coin, 3 entries max per
 // coin, 150-slot cooldown after an exit. A round trip needs a buy of at least
 // 0.01 SOL to count, so no order is ever smaller than that.
 //
@@ -61,11 +64,11 @@ const MOM_WINDOW = 120;
 const MOM_MIN_AGE = 100;
 const MOM_MIN_RQ = 1;
 const MOM_MAX_RQ = 80;
-const MOM_MIN_UP = 0.25;
+const MOM_MIN_UP = 0.45;
 const MOM_MAX_UP = 0.8;
-const MOM_MIN_NET = 2.0;
+const MOM_MIN_NET = 4.0;
 const MOM_MIN_BUYS = 4;
-const MOM_MIN_BUYERS = 5;
+const MOM_MIN_BUYERS = 6;
 const MOM_NEAR_HIGH = 0.98;
 const MOM_INITIAL = 0.05;
 const MOM_ADD = 0.15;
