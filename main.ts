@@ -7,16 +7,18 @@
 //
 // Two entry arms, both small-first and both with hard exits:
 //
-//   MOMENTUM (40-slot breakout): a curve that is past its first minute of life,
-//   holds 1-80 SOL of real reserve, rose 8-120% over the last 40 slots on real
-//   buy flow (net >= 0.5 SOL, >= 4 buys from >= 4 distinct wallets), sits within
-//   3% of its window high, and whose inflow is accelerating (newer half beats
-//   older half). First buy 0.05 SOL, then pyramid 0.15 SOL at a time into
-//   strength only, up to 0.60 SOL per coin. The creator must not have sold.
+//   MOMENTUM (120-slot breakout): a curve that is past its first minute of life,
+//   holds 1-80 SOL of real reserve, rose 15-80% over the last 120 slots on real
+//   buy flow (net >= 1 SOL, >= 4 buys from >= 5 distinct wallets), sits within
+//   2% of its window high, and whose inflow is accelerating (newer half at least
+//   1.5x the older half). One buy of 0.05 SOL per coin, no pyramiding: in this
+//   market adds into strength only compound the losses. The creator must not
+//   have sold. Exits are fast: stop -10%, take-profit +25%, trailing -15% from
+//   the peak once +10% up, max hold 400 slots (~3 minutes).
 //
-//   DIP (mean reversion): a curve 18-45% below its 250-slot high, holding >= 3 SOL,
-//   whose last 6 trades are at least half buys with the most recent trade a buy
-//   (the dip is being bought, not abandoned). Tranches of 0.10 SOL up to 0.30 SOL.
+//   DIP (mean reversion, strict): a curve 30-45% below its 250-slot high, holding
+//   ≥ 3 SOL, whose last 6 trades are at least half buys with the most recent
+//   trade a buy. Tranches of 0.05 SOL up to 0.15 SOL.
 //
 // Exits (whole position, first trigger wins): stop-loss -18% vs cost (momentum)
 // / -12% (dip), trailing stop -25% from the peak once +8% up, take-profit +60%
@@ -55,37 +57,39 @@ const CURVE_FEE = 0.0125; // ~1.25% taken by the curve on each side
 const TX_SOL = 105_000 / LAM; // base + priority fee per order, in SOL
 
 // --- momentum arm -----------------------------------------------------------
-const MOM_WINDOW = 40;
+const MOM_WINDOW = 120;
 const MOM_MIN_AGE = 100;
 const MOM_MIN_RQ = 1;
 const MOM_MAX_RQ = 80;
-const MOM_MIN_UP = 0.08;
-const MOM_MAX_UP = 1.2;
-const MOM_MIN_NET = 0.5;
+const MOM_MIN_UP = 0.25;
+const MOM_MAX_UP = 0.8;
+const MOM_MIN_NET = 2.0;
 const MOM_MIN_BUYS = 4;
-const MOM_MIN_BUYERS = 4;
-const MOM_NEAR_HIGH = 0.97;
+const MOM_MIN_BUYERS = 5;
+const MOM_NEAR_HIGH = 0.98;
 const MOM_INITIAL = 0.05;
 const MOM_ADD = 0.15;
 const MOM_MAX_PER_COIN = 0.6;
-const MOM_TAKE_PROFIT = 0.6;
-const MOM_STOP_LOSS = 0.18;
-const MOM_MAX_HOLD = 1500;
+const MOM_TAKE_PROFIT = 0.15;
+const MOM_STOP_LOSS = 0.07;
+const MOM_MAX_HOLD = 200;
+const MOM_PYRAMID = false;
 
 // --- dip arm ----------------------------------------------------------------
+const DIP_ENABLED = false;
 const DIP_HIGH_WINDOW = 250;
-const DIP_MIN_DD = 0.18;
+const DIP_MIN_DD = 0.3;
 const DIP_MAX_DD = 0.45;
 const DIP_MIN_RQ = 3;
-const DIP_TRANCHE = 0.1;
-const DIP_MAX_PER_COIN = 0.3;
-const DIP_TAKE_PROFIT = 0.18;
-const DIP_STOP_LOSS = 0.12;
-const DIP_MAX_HOLD = 500;
+const DIP_TRANCHE = 0.05;
+const DIP_MAX_PER_COIN = 0.15;
+const DIP_TAKE_PROFIT = 0.2;
+const DIP_STOP_LOSS = 0.1;
+const DIP_MAX_HOLD = 300;
 
 // --- shared -----------------------------------------------------------------
-const TRAIL_ARM = 0.08;
-const TRAIL_DROP = 0.25;
+const TRAIL_ARM = 0.1;
+const TRAIL_DROP = 0.15;
 const FADE_WINDOW = 15;
 const FADE_NET = -1;
 const BIG_SELL_SOL = 2;
@@ -182,6 +186,7 @@ const momentumSignal = (t: Tape, now: number, rqSol: number): boolean => {
   let startPrice = -1;
   let high = 0;
   let last = 0;
+  let lastBuy = false;
   const byUser = new Map<string, number>();
   for (const tr of t.ticks) {
     if (tr.slot <= from) {
@@ -202,6 +207,7 @@ const momentumSignal = (t: Tape, now: number, rqSol: number): boolean => {
     }
     if (tr.price > high) high = tr.price;
     last = tr.price;
+    lastBuy = tr.buy;
   }
   if (buys < MOM_MIN_BUYS || byUser.size < MOM_MIN_BUYERS) return false;
   if (buySol - sellSol < MOM_MIN_NET) return false;
@@ -209,7 +215,9 @@ const momentumSignal = (t: Tape, now: number, rqSol: number): boolean => {
   const up = last / startPrice - 1;
   if (up < MOM_MIN_UP || up > MOM_MAX_UP) return false;
   if (last < high * MOM_NEAR_HIGH) return false;
-  if (netNew <= 0 || netNew < netOld) return false; // inflow must be accelerating
+  if (netNew <= 0 || netNew < 1.5 * netOld) return false; // inflow must be accelerating
+  if (!lastBuy) return false; // the tape must end on a buy, not a sell
+  if (flow(t, now, 10) <= 0) return false; // no net selling in the last 10 slots
   return true;
 };
 
@@ -380,7 +388,7 @@ await runBot({
         if (momentumSignal(t, now, rqSol)) {
           arm = 'mom';
           want = MOM_INITIAL;
-        } else if (dipSignal(t, now, rqSol)) {
+        } else if (DIP_ENABLED && dipSignal(t, now, rqSol)) {
           arm = 'dip';
           want = DIP_TRANCHE;
         } else {
@@ -389,7 +397,7 @@ await runBot({
       } else {
         // Pyramid into strength only, momentum arm only: price at/above the last
         // buy's decision price, position not underwater, flow still positive.
-        if (h.arm !== 'mom' || h.exiting || !h.filled || h.invested >= MOM_MAX_PER_COIN - MIN_BUY_SOL) continue;
+        if (!MOM_PYRAMID || h.arm !== 'mom' || h.exiting || !h.filled || h.invested >= MOM_MAX_PER_COIN - MIN_BUY_SOL) continue;
         const pos = state.positions.get(mint);
         if (pos === undefined) continue;
         if (price < h.lastBuyPrice) continue;
